@@ -1,0 +1,572 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model (Accanto - scoped strictly to accanto_* collections)
+    // ===============================================================
+    //
+    // Collection: accanto_companions
+    // Document ID: {companionId}
+    // Fields:
+    //   - ownerUid: string (required, immutable, 1..128 chars, == auth.uid on create)
+    //   - verificationStatus: string (required, immutable, 'pending' on create, 'pending'|'verified')
+    //   - firstName: string (required, immutable, 2..60 chars)
+    //   - lastNameInitial: string (required, immutable, 2..10 chars)
+    //   - age: number (required, immutable, 18..99)
+    //   - city: string (required, immutable, 2..60 chars)
+    //   - neighborhood: string (required, editable, 2..80 chars)
+    //   - tagline: string (required, editable, 5..200 chars)
+    //   - bio: string (required, editable, 15..2000 chars)
+    //   - photoUrl: string (required, editable, 1..500 chars)
+    //   - hourlyRate: number (required, editable, 15..100)
+    //   - rating: number (required, immutable, == 5/5.0 on create, 0..5)
+    //   - reviewCount: int (required, immutable, == 0 on create, >= 0)
+    //   - completedOutings: int (required, immutable, == 0 on create, >= 0)
+    //   - responseTimeLabel: string (required, immutable, 1..60 chars)
+    //   - availableToday: bool (required, editable)
+    //   - categories: list (required, editable, size 1..8)
+    //   - languages: list (required, editable, size 1..10)
+    //   - interests: list (required, editable, size <= 15)
+    //   - packages: list (required, editable, size 1..5)
+    //   - outingRules: list (required, editable, size <= 10)
+    //   - createdAt: string (required, immutable, 1..60 chars)
+    //   - verificationMeta: map (required, immutable, idDocumentVerified/selfieCheckVerified/ethicsCodeSigned)
+    //
+    // Subcollection: accanto_companions/{companionId}/reviews
+    // Document ID: {reviewId}
+    // Fields:
+    //   - authorUid: string (required, 1..128 chars, == auth.uid)
+    //   - authorName: string (required, 1..80 chars)
+    //   - dateLabel: string (required, 1..40 chars)
+    //   - rating: number (required, 1..5)
+    //   - activityLabel: string (required, 1..120 chars)
+    //   - comment: string (required, 10..1000 chars)
+    //   - tags: list (required, size <= 8)
+    //   - bookingId: string (required, 1..120 chars, must reference owned booking for companionId)
+    //   - createdAt: string (required, 1..60 chars)
+    //
+    // Collection: accanto_bookings
+    // Document ID: {bookingId}
+    // Fields:
+    //   - userUid: string (required, immutable, 1..128 chars, == auth.uid on create)
+    //   - companionId: string (required, immutable, 1..120 chars)
+    //   - companionName: string (required, immutable, 1..100 chars)
+    //   - companionPhoto: string (required, immutable, 1..500 chars)
+    //   - companionCity: string (required, immutable, 1..60 chars)
+    //   - packageTitle: string (required, immutable, 1..120 chars)
+    //   - category: string (required, immutable, 1..40 chars)
+    //   - date: string (required, immutable, 4..30 chars)
+    //   - time: string (required, immutable, 2..20 chars)
+    //   - durationHours: number (required, immutable, > 0 && <= 24)
+    //   - meetingPlace: string (required, immutable, 4..200 chars)
+    //   - notes: string (optional, immutable, <= 500 chars)
+    //   - companionOwnerUid: string (optional, immutable, <= 128 chars)
+    //   - baseAmount: number (required, immutable, > 0 && <= 2000)
+    //   - protectionFee: number (required, immutable, >= 0 && <= 500)
+    //   - totalAmount: number (required, immutable, > 0 && <= 2500)
+    //   - status: string (required, 'confirmed' on create, 'confirmed'|'completed'|'refund_requested')
+    //   - createdAt: string (required, immutable, 1..60 chars)
+    //   - hasReview: bool (required, false on create, can transition false -> true when completed)
+    //   - refundRequest: map (optional on update only when transitioning to 'refund_requested')
+    //
+    // Collection: accanto_applications
+    // Document ID: {applicationId}
+    // Fields:
+    //   - applicantUid: string (required, 1..128 chars, == auth.uid)
+    //   - companionId: string (required, 1..120 chars)
+    //   - status: string (required, == 'pending')
+    //   - documentType: string (required, 'cie'|'passaporto'|'patente')
+    //   - documentNumber: string (required, 5..40 chars)
+    //   - documentExpiry: string (required, 4..30 chars)
+    //   - frontDoc: map (required, fileName 1..200, fileSizeLabel 1..40, optional downloadUrl <= 1000)
+    //   - backDoc: map (optional, fileName 1..200, fileSizeLabel 1..40, optional downloadUrl <= 1000)
+    //   - selfieDoc: map (required, fileName 1..200, fileSizeLabel 1..40, optional downloadUrl <= 1000)
+    //   - acceptedAdult: bool (required, == true)
+    //   - acceptedAuthenticDocs: bool (required, == true)
+    //   - acceptedEthicsCode: bool (required, == true)
+    //   - createdAt: string (required, 1..60 chars)
+    //
+    // Collection: accanto_users
+    // Document ID: {uid}
+    // Fields:
+    //   - favorites: list (required, size <= 100)
+    //   - displayName: string (optional, <= 120 chars)
+    //   - email: string (optional, <= 200 chars)
+    //   - updatedAt: string (optional, <= 60 chars)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged(field) {
+      return field in request.resource.data &&
+             request.resource.data[field] == request.auth.uid;
+    }
+
+    function uidNotModified(field) {
+      return request.resource.data[field] == resource.data[field];
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidVerificationMeta(meta) {
+      return meta is map &&
+             hasRequiredFields(meta, ['idDocumentVerified', 'selfieCheckVerified', 'ethicsCodeSigned']) &&
+             hasOnlyAllowedFields(meta, ['idDocumentVerified', 'idDocumentType', 'selfieCheckVerified', 'ethicsCodeSigned', 'verifiedSince']) &&
+             meta.idDocumentVerified is bool &&
+             meta.selfieCheckVerified is bool &&
+             meta.ethicsCodeSigned is bool &&
+             isValidOptionalString(meta, 'idDocumentType', 80) &&
+             isValidOptionalString(meta, 'verifiedSince', 60);
+    }
+
+    function isValidCompanion(data) {
+      let allFields = [
+        'ownerUid',
+        'verificationStatus',
+        'firstName',
+        'lastNameInitial',
+        'age',
+        'city',
+        'neighborhood',
+        'tagline',
+        'bio',
+        'photoUrl',
+        'hourlyRate',
+        'rating',
+        'reviewCount',
+        'completedOutings',
+        'responseTimeLabel',
+        'availableToday',
+        'categories',
+        'languages',
+        'interests',
+        'packages',
+        'outingRules',
+        'createdAt',
+        'verificationMeta'
+      ];
+      return hasRequiredFields(data, allFields) &&
+             hasOnlyAllowedFields(data, allFields) &&
+             isValidString(data.ownerUid, 1, 128) &&
+             data.verificationStatus in ['pending', 'verified'] &&
+             isValidString(data.firstName, 2, 60) &&
+             isValidString(data.lastNameInitial, 2, 10) &&
+             data.age is number && data.age >= 18 && data.age <= 99 &&
+             isValidString(data.city, 2, 60) &&
+             isValidString(data.neighborhood, 2, 80) &&
+             isValidString(data.tagline, 5, 200) &&
+             isValidString(data.bio, 15, 2000) &&
+             isValidString(data.photoUrl, 1, 500) &&
+             data.hourlyRate is number && data.hourlyRate >= 15 && data.hourlyRate <= 100 &&
+             data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+             data.reviewCount is int && data.reviewCount >= 0 &&
+             data.completedOutings is int && data.completedOutings >= 0 &&
+             isValidString(data.responseTimeLabel, 1, 60) &&
+             data.availableToday is bool &&
+             data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 8 &&
+             data.languages is list && data.languages.size() >= 1 && data.languages.size() <= 10 &&
+             data.interests is list && data.interests.size() <= 15 &&
+             data.packages is list && data.packages.size() >= 1 && data.packages.size() <= 5 &&
+             data.outingRules is list && data.outingRules.size() <= 10 &&
+             isValidString(data.createdAt, 1, 60) &&
+             isValidVerificationMeta(data.verificationMeta);
+    }
+
+    function isValidReview(data) {
+      let allFields = [
+        'authorUid',
+        'authorName',
+        'dateLabel',
+        'rating',
+        'activityLabel',
+        'comment',
+        'tags',
+        'bookingId',
+        'createdAt'
+      ];
+      return hasRequiredFields(data, allFields) &&
+             hasOnlyAllowedFields(data, allFields) &&
+             isValidString(data.authorUid, 1, 128) &&
+             isValidString(data.authorName, 1, 80) &&
+             isValidString(data.dateLabel, 1, 40) &&
+             data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+             isValidString(data.activityLabel, 1, 120) &&
+             isValidString(data.comment, 10, 1000) &&
+             data.tags is list && data.tags.size() <= 8 &&
+             isValidString(data.bookingId, 1, 120) &&
+             isValidString(data.createdAt, 1, 60);
+    }
+
+    function isValidRefundRequest(rr, maxAmount) {
+      let requiredFields = [
+        'reason',
+        'reasonLabel',
+        'description',
+        'eligibilityPercent',
+        'refundAmount',
+        'status',
+        'submittedAt'
+      ];
+      let allowedFields = [
+        'id',
+        'bookingId',
+        'reason',
+        'reasonLabel',
+        'description',
+        'eligibilityPercent',
+        'refundAmount',
+        'status',
+        'submittedAt',
+        'proofFileName',
+        'proofUrl'
+      ];
+      return rr is map &&
+             hasRequiredFields(rr, requiredFields) &&
+             hasOnlyAllowedFields(rr, allowedFields) &&
+             rr.reason in ['no_show', 'mismatch', 'disrespectful', 'interrupted'] &&
+             isValidString(rr.reasonLabel, 1, 120) &&
+             isValidString(rr.description, 10, 1500) &&
+             rr.eligibilityPercent in [50, 100] &&
+             rr.refundAmount is number && rr.refundAmount > 0 && rr.refundAmount <= maxAmount &&
+             rr.status == 'in_review' &&
+             isValidString(rr.submittedAt, 1, 60) &&
+             isValidOptionalString(rr, 'id', 120) &&
+             isValidOptionalString(rr, 'bookingId', 120) &&
+             isValidOptionalString(rr, 'proofFileName', 200) &&
+             isValidOptionalString(rr, 'proofUrl', 1000);
+    }
+
+    function isValidBooking(data) {
+      let requiredFields = [
+        'userUid',
+        'companionId',
+        'companionName',
+        'companionPhoto',
+        'companionCity',
+        'packageTitle',
+        'category',
+        'date',
+        'time',
+        'durationHours',
+        'meetingPlace',
+        'baseAmount',
+        'protectionFee',
+        'totalAmount',
+        'status',
+        'createdAt',
+        'hasReview'
+      ];
+      let allowedFields = [
+        'userUid',
+        'companionId',
+        'companionName',
+        'companionPhoto',
+        'companionCity',
+        'packageTitle',
+        'category',
+        'date',
+        'time',
+        'durationHours',
+        'meetingPlace',
+        'baseAmount',
+        'protectionFee',
+        'totalAmount',
+        'status',
+        'createdAt',
+        'hasReview',
+        'notes',
+        'companionOwnerUid',
+        'refundRequest'
+      ];
+      return hasRequiredFields(data, requiredFields) &&
+             hasOnlyAllowedFields(data, allowedFields) &&
+             isValidString(data.userUid, 1, 128) &&
+             isValidString(data.companionId, 1, 120) &&
+             isValidString(data.companionName, 1, 100) &&
+             isValidString(data.companionPhoto, 1, 500) &&
+             isValidString(data.companionCity, 1, 60) &&
+             isValidString(data.packageTitle, 1, 120) &&
+             isValidString(data.category, 1, 40) &&
+             isValidString(data.date, 4, 30) &&
+             isValidString(data.time, 2, 20) &&
+             data.durationHours is number && data.durationHours > 0 && data.durationHours <= 24 &&
+             isValidString(data.meetingPlace, 4, 200) &&
+             data.baseAmount is number && data.baseAmount > 0 && data.baseAmount <= 2000 &&
+             data.protectionFee is number && data.protectionFee >= 0 && data.protectionFee <= 500 &&
+             data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 2500 &&
+             data.status in ['confirmed', 'completed', 'refund_requested'] &&
+             isValidString(data.createdAt, 1, 60) &&
+             data.hasReview is bool &&
+             isValidOptionalString(data, 'notes', 500) &&
+             isValidOptionalString(data, 'companionOwnerUid', 128) &&
+             (!('refundRequest' in data) || isValidRefundRequest(data.refundRequest, data.totalAmount));
+    }
+
+    function isValidBookingTransition() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let prevStatus = resource.data.status;
+      let nextStatus = request.resource.data.status;
+
+      // Transition A: mark completed (confirmed -> completed)
+      let markCompleted = prevStatus == 'confirmed' &&
+                          nextStatus == 'completed' &&
+                          !('refundRequest' in affected) &&
+                          request.resource.data.hasReview == resource.data.hasReview;
+
+      // Transition B: mark reviewed (completed, hasReview: false -> true)
+      let markReviewed = prevStatus == 'completed' &&
+                         nextStatus == 'completed' &&
+                         resource.data.hasReview == false &&
+                         request.resource.data.hasReview == true &&
+                         !('refundRequest' in affected);
+
+      // Transition C: request refund (confirmed|completed -> refund_requested)
+      let requestRefund = (prevStatus == 'confirmed' || prevStatus == 'completed') &&
+                          nextStatus == 'refund_requested' &&
+                          request.resource.data.hasReview == resource.data.hasReview &&
+                          'refundRequest' in request.resource.data &&
+                          isValidRefundRequest(request.resource.data.refundRequest, resource.data.totalAmount);
+
+      return affected.hasOnly(['status', 'hasReview', 'refundRequest']) &&
+             (markCompleted || markReviewed || requestRefund);
+    }
+
+    function isValidDocItem(docMap) {
+      return docMap is map &&
+             hasRequiredFields(docMap, ['fileName', 'fileSizeLabel']) &&
+             hasOnlyAllowedFields(docMap, ['fileName', 'fileSizeLabel', 'downloadUrl']) &&
+             isValidString(docMap.fileName, 1, 200) &&
+             isValidString(docMap.fileSizeLabel, 1, 40) &&
+             isValidOptionalString(docMap, 'downloadUrl', 1000);
+    }
+
+    function isValidApplication(data) {
+      let requiredFields = [
+        'applicantUid',
+        'companionId',
+        'status',
+        'documentType',
+        'documentNumber',
+        'documentExpiry',
+        'frontDoc',
+        'selfieDoc',
+        'acceptedAdult',
+        'acceptedAuthenticDocs',
+        'acceptedEthicsCode',
+        'createdAt'
+      ];
+      let allowedFields = [
+        'applicantUid',
+        'companionId',
+        'status',
+        'documentType',
+        'documentNumber',
+        'documentExpiry',
+        'frontDoc',
+        'backDoc',
+        'selfieDoc',
+        'acceptedAdult',
+        'acceptedAuthenticDocs',
+        'acceptedEthicsCode',
+        'createdAt'
+      ];
+      return hasRequiredFields(data, requiredFields) &&
+             hasOnlyAllowedFields(data, allowedFields) &&
+             isValidString(data.applicantUid, 1, 128) &&
+             isValidString(data.companionId, 1, 120) &&
+             data.status == 'pending' &&
+             data.documentType in ['cie', 'passaporto', 'patente'] &&
+             isValidString(data.documentNumber, 5, 40) &&
+             isValidString(data.documentExpiry, 4, 30) &&
+             isValidDocItem(data.frontDoc) &&
+             isValidDocItem(data.selfieDoc) &&
+             (!('backDoc' in data) || isValidDocItem(data.backDoc)) &&
+             data.acceptedAdult == true &&
+             data.acceptedAuthenticDocs == true &&
+             data.acceptedEthicsCode == true &&
+             isValidString(data.createdAt, 1, 60);
+    }
+
+    function isValidAccantoUser(data) {
+      return hasRequiredFields(data, ['favorites']) &&
+             hasOnlyAllowedFields(data, ['favorites', 'displayName', 'email', 'updatedAt']) &&
+             data.favorites is list &&
+             data.favorites.size() <= 100 &&
+             isValidOptionalString(data, 'displayName', 120) &&
+             isValidOptionalString(data, 'email', 200) &&
+             isValidOptionalString(data, 'updatedAt', 60);
+    }
+
+    // ===============================================================
+    // Accanto Collection Rules
+    // ===============================================================
+
+    // 1. Public companion marketplace catalog (contains NO sensitive ID documents)
+    match /accanto_companions/{companionId} {
+      allow read: if true;
+
+      allow create: if isAuthenticated() &&
+                       uidUnchanged('ownerUid') &&
+                       isValidCompanion(request.resource.data) &&
+                       request.resource.data.verificationStatus == 'pending' &&
+                       (request.resource.data.rating == 5.0 || request.resource.data.rating == 5) &&
+                       request.resource.data.reviewCount == 0 &&
+                       request.resource.data.completedOutings == 0 &&
+                       request.resource.data.verificationMeta.idDocumentVerified == false &&
+                       request.resource.data.verificationMeta.selfieCheckVerified == false &&
+                       request.resource.data.verificationMeta.ethicsCodeSigned == true;
+
+      allow update: if isAuthenticated() &&
+                       resource.data.ownerUid == request.auth.uid &&
+                       uidNotModified('ownerUid') &&
+                       isValidCompanion(request.resource.data) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                         'tagline',
+                         'bio',
+                         'availableToday',
+                         'hourlyRate',
+                         'neighborhood',
+                         'categories',
+                         'languages',
+                         'interests',
+                         'packages',
+                         'outingRules',
+                         'photoUrl'
+                       ]) &&
+                       areImmutableFieldsUnchanged([
+                         'ownerUid',
+                         'verificationStatus',
+                         'verificationMeta',
+                         'rating',
+                         'reviewCount',
+                         'completedOutings',
+                         'createdAt',
+                         'firstName',
+                         'lastNameInitial',
+                         'age',
+                         'city',
+                         'responseTimeLabel'
+                       ]);
+
+      allow delete: if false;
+
+      // 2. Public reviews subcollection (requires verified booking ownership)
+      match /reviews/{reviewId} {
+        allow read: if true;
+
+        allow create: if isAuthenticated() &&
+                         uidUnchanged('authorUid') &&
+                         isValidReview(request.resource.data) &&
+                         exists(/databases/$(database)/documents/accanto_bookings/$(request.resource.data.bookingId)) &&
+                         get(/databases/$(database)/documents/accanto_bookings/$(request.resource.data.bookingId)).data.userUid == request.auth.uid &&
+                         get(/databases/$(database)/documents/accanto_bookings/$(request.resource.data.bookingId)).data.companionId == companionId;
+
+        allow update, delete: if false;
+      }
+    }
+
+    // 3. Private bookings (readable by customer or companion owner; strictly controlled transitions)
+    match /accanto_bookings/{bookingId} {
+      allow read: if isAuthenticated() &&
+                     (resource.data.userUid == request.auth.uid ||
+                      resource.data.get('companionOwnerUid', '') == request.auth.uid);
+
+      allow create: if isAuthenticated() &&
+                       uidUnchanged('userUid') &&
+                       isValidBooking(request.resource.data) &&
+                       request.resource.data.status == 'confirmed' &&
+                       request.resource.data.hasReview == false &&
+                       !('refundRequest' in request.resource.data);
+
+      allow update: if isAuthenticated() &&
+                       resource.data.userUid == request.auth.uid &&
+                       uidNotModified('userUid') &&
+                       isValidBooking(request.resource.data) &&
+                       areImmutableFieldsUnchanged([
+                         'userUid',
+                         'companionId',
+                         'companionName',
+                         'companionPhoto',
+                         'companionCity',
+                         'packageTitle',
+                         'category',
+                         'date',
+                         'time',
+                         'durationHours',
+                         'meetingPlace',
+                         'notes',
+                         'companionOwnerUid',
+                         'baseAmount',
+                         'protectionFee',
+                         'totalAmount',
+                         'createdAt'
+                       ]) &&
+                       isValidBookingTransition();
+
+      allow delete: if false;
+    }
+
+    // 4. Private companion KYC/verification applications (write-once by applicant, read-only by applicant)
+    match /accanto_applications/{applicationId} {
+      allow read: if isAuthenticated() &&
+                     resource.data.applicantUid == request.auth.uid;
+
+      allow create: if isAuthenticated() &&
+                       uidUnchanged('applicantUid') &&
+                       isValidApplication(request.resource.data) &&
+                       request.resource.data.status == 'pending';
+
+      allow update, delete: if false;
+    }
+
+    // 5. Private user profile & favorites
+    match /accanto_users/{uid} {
+      allow read: if isOwner(uid);
+
+      allow create, update: if isOwner(uid) &&
+                               isValidAccantoUser(request.resource.data);
+
+      allow delete: if false;
+    }
+
+    // 6. Catch-all deny for all other collections (including shared database collections)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
