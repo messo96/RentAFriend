@@ -1,8 +1,11 @@
 node_modules
 dist
+.angular
+out-tsc
 .env
 .env.*
 !.env.example
+src/environments/environment.generated.ts
 .firebase
 firebase-debug.log
 firebase-debug.*.log
